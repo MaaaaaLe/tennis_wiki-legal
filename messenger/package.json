@@ -1,0 +1,17 @@
+{
+  "name": "intranet-messenger",
+  "version": "1.0.0",
+  "private": true,
+  "description": "폐쇄망(내부망) 전용 사내 메신저 - 외부 의존성 없음",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "import-org": "node --disable-warning=ExperimentalWarning scripts/import-org.js",
+    "reset-password": "node --disable-warning=ExperimentalWarning scripts/reset-password.js",
+    "gen-cert": "sh scripts/gen-cert.sh",
+    "test": "node --disable-warning=ExperimentalWarning test/smoke.js"
+  }
+}
