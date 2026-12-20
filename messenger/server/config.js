@@ -67,6 +67,15 @@ const defaults = {
     ignoreOUs: [],
     deactivateMissing: false,
   },
+  // Windows 자동 로그인 (Kerberos/SPNEGO)
+  sso: {
+    enabled: false,
+    keytab: 'certs/messenger.keytab',      // ktpass로 만든 서비스 keytab
+    servicePrincipal: '',                  // 예: HTTP/messenger.corp.local (비우면 keytab의 모든 주체 허용)
+    allowedRealms: [],                     // 허용 영역(도메인). 비우면 서비스와 같은 영역만
+    autoLogin: true,                       // 로그인 화면에서 자동 시도
+    clockSkewSeconds: 300,
+  },
 };
 
 function merge(a, b) {
@@ -95,6 +104,7 @@ config.dataDir = abs(config.dataDir);
 config.https.key = abs(config.https.key);
 config.https.cert = abs(config.https.cert);
 config.org.syncFile = abs(config.org.syncFile);
+config.sso.keytab = abs(process.env.MESSENGER_KEYTAB || config.sso.keytab);
 if (config.ldap.tls?.caFile) config.ldap.tls.caFile = [].concat(config.ldap.tls.caFile).map(abs);
 config.uploadDir = path.join(config.dataDir, 'uploads');
 

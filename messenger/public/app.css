@@ -465,6 +465,13 @@ body.login-page { display: flex; align-items: center; justify-content: center; b
 .stat-label { color: var(--text-2); font-size: 13px; }
 details summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .ldap-info { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; word-break: break-all; }
+.ldap-info > .prof-row > div:last-child { white-space: pre-line; }
+.hidden { display: none !important; }
+.login-sso { display: flex; flex-direction: column; gap: 10px; }
+.login-or { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 13px; }
+.login-or::before, .login-or::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+.btn-sso { width: 100%; justify-content: center; }
+.login-err.login-info { color: var(--text-2); }
 .ldap-step { padding: 4px 0; font-size: 14px; word-break: break-all; }
 .ldap-step.ok { color: var(--green); }
 .ldap-step.fail { color: var(--red); font-weight: 600; }

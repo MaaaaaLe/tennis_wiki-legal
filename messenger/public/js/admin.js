@@ -10,7 +10,7 @@ export function openAdmin(S) {
   const tabs = h('div', { class: 'tabs' });
   const body = h('div', { class: 'admin-body' });
   const pages = { import: importPage, users: usersPage, ldap: ldapPage, stats: statsPage };
-  const names = { import: '조직도 가져오기', users: '사용자 관리', ldap: 'AD/LDAP 연동', stats: '현황' };
+  const names = { import: '조직도 가져오기', users: '사용자 관리', ldap: 'AD·Windows 로그인', stats: '현황' };
   const show = (k) => {
     [...tabs.children].forEach((b) => b.classList.toggle('active', b.dataset.k === k));
     body.replaceChildren(pages[k](S));
@@ -70,7 +70,7 @@ function usersPage(S) {
     const users = [...S.users.values()].filter((u) => !term || `${u.name} ${u.username} ${deptName(u.deptId)} ${u.title}`.toLowerCase().includes(term)).slice(0, 200);
     list.replaceChildren(...users.map((u) => h('div', { class: `admin-user ${u.active ? '' : 'inactive'}` },
       avatar(u, 32),
-      h('div', { class: 'grow' }, h('b', null, u.name), ` @${u.username}`, u.authSource === 'ldap' ? h('span', { class: 'badge' }, 'AD') : null, h('div', { class: 'muted small' }, [deptName(u.deptId), u.title].filter(Boolean).join(' · '), u.active ? '' : ' · 비활성', u.isAdmin ? ' · 관리자' : '')),
+      h('div', { class: 'grow' }, h('b', null, u.name), ` @${u.username}`, u.authSource === 'ldap' ? h('span', { class: 'badge' }, 'AD') : u.authSource === 'sso' ? h('span', { class: 'badge', title: 'Windows 자동 로그인 전용' }, 'Windows') : null, h('div', { class: 'muted small' }, [deptName(u.deptId), u.title].filter(Boolean).join(' · '), u.active ? '' : ' · 비활성', u.isAdmin ? ' · 관리자' : '')),
       u.authSource === 'ldap' ? null : h('button', {
         class: 'btn btn-sm', onclick: async () => {
           if (!(await confirmDialog('비밀번호 초기화', `${u.name} 님의 비밀번호를 임시 비밀번호로 초기화할까요?`))) return;
@@ -102,10 +102,13 @@ function ldapPage() {
   const user = h('input', { class: 'input', placeholder: '테스트할 아이디 (선택)' });
   const pw = h('input', { class: 'input', type: 'password', placeholder: '비밀번호 (입력하면 실제 로그인까지 확인)', autocomplete: 'new-password' });
   const out = h('div', { class: 'ldap-steps' });
+  const ssoLog = h('details');
   const syncBtn = h('button', { class: 'btn' }, '지금 조직도 동기화');
   const row = (k, v) => h('div', { class: 'prof-row' }, h('div', { class: 'prof-label' }, k), h('div', null, v || '-'));
   const load = () => api('/api/admin/ldap').then((d) => {
     const s = d.sync;
+    ssoLog.replaceChildren(...(d.sso.recent.length ? [h('summary', null, `Windows 자동 로그인 최근 기록 (${d.sso.recent.length}건)`),
+      ...d.sso.recent.map((r) => h('div', { class: `ldap-step ${r.ok ? 'ok' : 'fail'}` }, `${r.ok ? '✔' : '✘'} ${new Date(r.at).toLocaleString()} ${r.text}`))] : []));
     info.replaceChildren(
       row('상태', d.enabled ? `사용 중 (AD 사용자 ${d.ldapUsers}명)` : '사용 안 함 — config.json의 ldap.enabled를 true로 설정하세요'),
       row('서버', `${d.url}${d.startTLS ? ' (StartTLS)' : ''}`),
@@ -115,6 +118,9 @@ function ldapPage() {
       row('관리자 그룹', d.adminGroup || '(없음)'),
       row('로컬 로그인 계정', (d.localUsers || []).join(', ')),
       row('조직도 자동 동기화', d.syncOrg ? '사용' : '사용 안 함'),
+      row('Windows 자동 로그인', !d.sso.enabled ? '사용 안 함 — config.json의 sso.enabled' : d.sso.error ? `오류: ${d.sso.error}`
+        : `사용 중${d.sso.autoLogin ? ' (로그인 화면에서 자동 시도)' : ''}`),
+      row('keytab 서비스 주체', d.sso.entries.length ? d.sso.entries.map((e) => `${e.principal} (kvno ${e.kvno}: ${e.etypes.join(', ')})`).join('\n') : (d.sso.keytab || '-')),
       row('마지막 동기화', s.at ? `${new Date(s.at).toLocaleString()} — ${s.error ? `실패: ${s.error}` : `신규 ${s.summary.created}, 갱신 ${s.summary.updated}, 비활성 ${s.summary.deactivated}`}` : '없음'));
   }).catch((e) => info.replaceChildren(e.message));
   const test = async (e) => {
@@ -138,8 +144,9 @@ function ldapPage() {
   };
   load();
   return h('div', { class: 'stack' },
-    h('p', { class: 'muted' }, '연동 설정은 서버의 config.json(ldap 항목)에서 변경하고 서버를 재시작합니다. 여기서는 연결 상태를 진단하고 조직도를 즉시 동기화할 수 있습니다.'),
+    h('p', { class: 'muted' }, '연동 설정은 서버의 config.json(ldap, sso 항목)에서 변경하고 서버를 재시작합니다. 여기서는 연결 상태를 진단하고 조직도를 즉시 동기화할 수 있습니다.'),
     info,
+    ssoLog,
     h('h3', null, '연결 테스트'),
     h('div', { class: 'status-row' }, user, pw, h('button', { class: 'btn btn-primary', onclick: test }, '테스트')),
     out,

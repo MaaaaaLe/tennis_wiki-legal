@@ -11,7 +11,7 @@
 | 구분 | 기능 |
 |---|---|
 | 메시지 | 채널(공개/비공개), 1:1 DM, 그룹 DM, 나에게 메모, 스레드 답글, 이모지 반응, 메시지 수정/삭제, 인용 답장, `@멘션`·`@channel`, 서식(굵게·기울임·취소선·코드·코드 블록·인용), 입력 중 표시, 읽지 않은 메시지·멘션 배지, 즐겨찾기·알림 끄기, 전체 검색(메시지·파일) |
-| 로그인 | **AD/LDAP 연동**(Windows 계정으로 로그인, 그룹으로 사용 권한·관리자 지정, 첫 로그인 시 자동 등록), 메신저 자체 계정(관리자용) 병행 |
+| 로그인 | **Windows 자동 로그인**(도메인 PC에서 입력 없이 바로 로그인, Kerberos), **AD/LDAP 연동**(Windows 계정으로 로그인, 그룹으로 사용 권한·관리자 지정, 첫 로그인 시 자동 등록), 메신저 자체 계정(관리자용) 병행 |
 | 조직도 | 인사 데이터(CSV/JSON) 또는 **AD에서 자동 동기화**, 부서 트리, 부서별 접속 인원, 임직원 검색(이름·부서·직급·내선), 프로필(연락처·사번·내선) |
 | 상태 | 접속/자리 비움/방해 금지/오프라인 실시간 표시, 10분 무활동 시 자동 자리 비움, 상태 메시지(회의 중·외근 중 등), 마지막 접속 시각 |
 | 파일 | 드래그 앤 드롭·붙여넣기·파일 선택 업로드(기본 최대 500MB), 진행률 표시, 이미지 미리보기/확대, 동영상·음성 재생, 채널별 파일 목록 |
@@ -151,6 +151,65 @@ kim.cs,김철수,경영지원본부/인사팀,팀장,kim.cs@corp.local,010-1234-
 
 **연결 진단**: 관리자 화면 → *AD/LDAP 연동* 탭에서 서버 연결, 서비스 계정 바인드, 사용자 검색 결과와 가져온 정보, 그룹 포함 여부, 실제 비밀번호 인증까지 단계별로 확인하고, 조직도를 즉시 동기화할 수 있습니다.
 
+## Windows 자동 로그인 (Kerberos SSO)
+
+도메인에 가입된 PC에서 메신저 주소를 열면 **아이디·비밀번호 입력 없이** 바로 로그인됩니다. 브라우저가 Windows 로그인 때 받은 Kerberos 티켓을 보내고, 서버는 keytab으로 티켓을 직접 검증합니다(외부 라이브러리 없음, AES256/AES128 및 RC4 지원). 자동 로그인이 안 되는 PC(도메인 밖, 개인 PC 등)에서는 평소처럼 로그인 화면이 나오고, 로그인 화면의 **"Windows 계정으로 로그인"** 버튼으로 다시 시도할 수 있습니다.
+
+**1. AD 준비 (도메인 관리자, 한 번만)**
+
+```bat
+:: ① 서비스 계정 생성 (예: svc-messenger-http). 계정 속성 → "이 계정은 Kerberos AES 256비트 암호화를 지원합니다" 체크
+:: ② 메신저 접속 주소로 SPN 등록 (사용자가 브라우저에 입력하는 이름과 정확히 같아야 함)
+setspn -S HTTP/messenger.corp.local CORP\svc-messenger-http
+
+:: ③ keytab 생성 → 메신저 서버의 certs/messenger.keytab 으로 복사 (이 파일은 비밀번호와 같으므로 권한 600 으로 보관)
+ktpass -princ HTTP/messenger.corp.local@CORP.LOCAL -mapuser CORP\svc-messenger-http ^
+       -crypto AES256-SHA1 -ptype KRB5_NT_PRINCIPAL -pass * -out messenger.keytab
+```
+- `ktpass -pass` 는 계정 비밀번호를 새로 설정합니다. LDAP 검색용 서비스 계정(`ldap.bindDN`)과 **다른 계정**을 쓰는 것을 권장합니다.
+- 이 계정의 비밀번호를 바꾸면 keytab을 다시 만들어야 합니다(관리자 화면에 "복호화 실패 … keytab 재발급 필요"가 표시됨).
+- DNS는 CNAME 대신 **A 레코드**로 등록하세요(Windows 브라우저는 CNAME의 실제 이름으로 SPN을 찾습니다).
+
+**2. 브라우저 설정 (그룹 정책으로 배포)**
+- **Edge·Chrome**: 인터넷 옵션의 *로컬 인트라넷* 영역에 `https://messenger.corp.local` 추가 (GPO: 사이트 영역 할당 목록, 값 `1`), 또는 정책 `AuthServerAllowlist` = `messenger.corp.local`
+- **Firefox**: `network.negotiate-auth.trusted-uris` = `messenger.corp.local`
+- 반드시 **이름(FQDN)으로 접속**해야 합니다. IP 주소로 접속하면 Kerberos가 동작하지 않습니다(NTLM은 보안상 지원하지 않음).
+
+**3. 메신저 서버 설정**
+
+```json
+"sso": {
+  "enabled": true,
+  "keytab": "certs/messenger.keytab",
+  "servicePrincipal": "HTTP/messenger.corp.local",
+  "allowedRealms": ["CORP.LOCAL"],
+  "autoLogin": true
+}
+```
+| 항목 | 설명 |
+|---|---|
+| `keytab` | `ktpass`로 만든 keytab 경로(환경 변수 `MESSENGER_KEYTAB`로도 지정 가능). 파일을 바꾸면 재시작 없이 반영 |
+| `servicePrincipal` | 받아들일 SPN. 비우면 keytab에 있는 모든 서비스 주체 허용 |
+| `allowedRealms` | 로그인을 허용할 도메인(영역). 비우면 서비스와 같은 도메인만. 신뢰 관계의 다른 도메인 사용자도 받으려면 추가 |
+| `autoLogin` | 로그인 화면을 열 때 자동으로 시도. `false`면 버튼을 눌렀을 때만 |
+| `clockSkewSeconds` | PC·서버 간 허용 시간 차이(기본 300초). **메신저 서버의 시간을 DC와 NTP로 동기화**하세요 |
+
+동작 방식
+- `ldap.enabled`가 켜져 있으면 AD에서 이름·부서·허용 그룹·관리자 그룹을 확인합니다(서비스 계정 `ldap.bindDN` 필요). 처음 들어온 사용자는 자동 등록됩니다.
+- LDAP 없이 쓰면 조직도(CSV)에 등록된 같은 아이디의 계정으로 로그인합니다. 초기 비밀번호를 바꾸지 않은 계정은 Windows 자동 로그인을 처음 사용할 때 **초기 비밀번호가 폐기**되고 Windows 로그인 전용 계정이 됩니다(관리자가 비밀번호를 초기화하면 다시 비밀번호 로그인 가능).
+- `ldap.localUsers`(기본 `admin`) 계정은 Windows 자동 로그인으로 들어올 수 없습니다.
+- 로그아웃하면 그 창(탭)에서는 자동 로그인을 다시 시도하지 않습니다(다른 계정으로 로그인 가능).
+- 같은 티켓의 재사용(재전송 공격)은 차단되며, 브라우저가 요청하면 상호 인증 응답도 보냅니다.
+
+**문제 해결**: 관리자 화면 → *AD·Windows 로그인* 탭에서 keytab의 서비스 주체·암호화 방식과 최근 자동 로그인 성공/실패 기록(사유 포함)을 확인할 수 있습니다.
+
+| 기록된 사유 | 조치 |
+|---|---|
+| 브라우저가 Kerberos 대신 NTLM을 보냈습니다 | SPN 등록(`setspn -Q HTTP/messenger.corp.local`), IP가 아닌 이름으로 접속했는지, 인트라넷 영역 설정 확인 |
+| keytab에 HTTP/… 키가 없습니다 | 접속 주소와 SPN/keytab의 이름이 같은지 확인 |
+| 복호화 실패 / 암호화 방식의 키가 없습니다 | 서비스 계정 비밀번호 변경 후 keytab 재생성, AES 지원 체크 후 `ktpass` 재실행 |
+| 시간이 … 차이 납니다 | 메신저 서버 시간 동기화 |
+
 ## 운영
 
 - **백업**: 서버를 잠시 멈추거나 그대로 `data/` 폴더 전체를 복사하면 됩니다.
@@ -159,7 +218,7 @@ kim.cs,김철수,경영지원본부/인사팀,팀장,kim.cs@corp.local,010-1234-
   - Linux(systemd): `ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/messenger/server/index.js`, `WorkingDirectory=/opt/messenger`, `Restart=always`
   - Windows: NSSM 등으로 `node.exe` 를 같은 인자로 서비스 등록
 - **포트 443 사용**: Linux에서는 `setcap 'cap_net_bind_service=+ep' $(which node)` 또는 리버스 프록시 사용
-- **테스트**: `npm test` (서버를 임시 폴더로 띄워 로그인·메시지·파일·채널·통화 시그널링 등 30개 시나리오 검증 + slapd가 설치된 경우 임시 OpenLDAP으로 AD/LDAP 연동 18개 시나리오 검증, `npm run test:ldap`으로 따로 실행 가능)
+- **테스트**: `npm test` (서버를 임시 폴더로 띄워 로그인·메시지·파일·채널·통화 시그널링 등 30개 시나리오 검증 + slapd가 설치된 경우 임시 OpenLDAP으로 AD/LDAP 연동 18개 시나리오 + MIT Kerberos가 설치된 경우 임시 KDC의 실제 티켓으로 Windows 자동 로그인 24개 시나리오 검증. `npm run test:ldap`, `npm run test:sso`로 따로 실행 가능)
 
 ## 보안
 
@@ -182,6 +241,7 @@ messenger/
 │  ├─ db.js      SQLite 스키마
 │  ├─ org.js     조직도 가져오기/동기화
 │  ├─ ldap.js    LDAP 클라이언트(LDAPv3/BER 직접 구현)와 AD 인증·조직도 조회
+│  ├─ kerberos.js Windows 자동 로그인(SPNEGO/Kerberos 티켓 검증, keytab)
 │  ├─ auth.js    비밀번호/세션
 │  ├─ model.js   데이터 직렬화·권한 확인
 │  └─ init.js    기본 채널/관리자 생성
@@ -193,6 +253,6 @@ messenger/
 
 ## 알려진 제한 / 확장 아이디어
 
-- 로그인은 AD 아이디/비밀번호 입력 방식입니다. Windows 로그인 상태로 자동 로그인(Kerberos SSO)은 포함되어 있지 않습니다.
+- Windows 자동 로그인은 Kerberos만 지원합니다(NTLM 미지원). 도메인 밖 PC는 아이디/비밀번호로 로그인합니다.
 - 대규모 그룹 통화(10명 이상)가 필요하면 SFU(미디어 서버) 도입이 필요합니다.
 - 메시지 보관 기간 정책, 감사 로그 내보내기, 모바일 앱은 포함되어 있지 않습니다.

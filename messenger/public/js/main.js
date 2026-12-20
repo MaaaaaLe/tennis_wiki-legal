@@ -47,10 +47,38 @@ function renderLogin(message) {
   h('h1', null, document.title || '사내 메신저'),
   h('p', { class: 'muted login-hint' }, '사내 계정으로 로그인하세요.'),
   id, pw, err, btn,
+  h('div', { class: 'login-sso hidden' },
+    h('div', { class: 'login-or' }, '또는'),
+    h('button', { class: 'btn btn-lg btn-sso', type: 'button', onclick: () => trySso(false) }, '🪟 Windows 계정으로 로그인')),
   h('p', { class: 'muted small login-foot' }, '비밀번호를 잊으셨다면 시스템 관리자에게 초기화를 요청하세요.'));
   document.body.replaceChildren(form);
   id.focus();
+  // Windows 자동 로그인: 브라우저가 401 Negotiate 응답을 받으면 Kerberos 티켓을 붙여 자동 재요청
+  const trySso = async (auto) => {
+    const ssoBtn = form.querySelector('.btn-sso');
+    ssoBtn.disabled = true;
+    err.className = 'login-err login-info';
+    err.textContent = 'Windows 계정 확인 중…';
+    try {
+      const res = await fetch('/api/sso', { method: 'POST', headers: { 'X-Requested-With': 'messenger' }, credentials: 'same-origin' });
+      if (res.ok) { sessionStorage.removeItem('noSso'); location.reload(); return; }
+      const data = await res.json().catch(() => ({}));
+      err.className = 'login-err';
+      // 자동 시도에서 브라우저가 티켓을 보내지 않은 경우(도메인 밖 PC 등)는 조용히 일반 로그인으로
+      err.textContent = auto && data.code === 'challenge' ? '' : data.code === 'challenge'
+        ? '이 PC/브라우저에서는 Windows 자동 로그인을 사용할 수 없습니다. 아이디/비밀번호로 로그인하세요.'
+        : (data.error || 'Windows 자동 로그인에 실패했습니다.');
+    } catch {
+      err.className = 'login-err';
+      err.textContent = auto ? '' : '서버에 연결할 수 없습니다.';
+    }
+    ssoBtn.disabled = false;
+  };
   api('/api/login-info').then((info) => {
+    if (info.sso) {
+      form.querySelector('.login-sso').classList.remove('hidden');
+      if (info.ssoAuto && !message && !sessionStorage.getItem('noSso')) trySso(true);
+    }
     form.querySelector('h1').textContent = info.workspaceName;
     document.title = info.workspaceName;
     if (info.ldap) {
@@ -72,7 +100,7 @@ function changePassword(forced = false) {
       body: h('div', { class: 'stack' },
         forced ? h('p', null, '처음 로그인하셨거나 비밀번호가 초기화되었습니다. 새 비밀번호를 설정하세요.') : null, cur, n1, n2),
       actions: [
-        forced ? { label: '로그아웃', onClick: async () => { await api('/api/logout', { method: 'POST' }); location.reload(); } } : { label: '취소' },
+        forced ? { label: '로그아웃', onClick: async () => { sessionStorage.setItem('noSso', '1'); await api('/api/logout', { method: 'POST' }); location.reload(); } } : { label: '취소' },
         {
           label: '변경', primary: true,
           onClick: async () => {
@@ -1392,7 +1420,7 @@ function openUserMenu(anchor) {
     '-',
     { icon: '👤', label: '내 프로필', onClick: () => openProfile(S.me.id) },
     { icon: '🔔', label: '알림 설정', onClick: notificationSettings },
-    S.me.authSource !== 'ldap' ? { icon: '🔑', label: '비밀번호 변경', onClick: () => changePassword(false) } : null,
+    S.me.authSource === 'local' ? { icon: '🔑', label: '비밀번호 변경', onClick: () => changePassword(false) } : null,
     S.me.isAdmin ? { icon: '⚙️', label: '관리자', onClick: () => openAdmin(S) } : null,
     '-',
     { icon: '⎋', label: '로그아웃', onClick: logout },
@@ -1437,6 +1465,7 @@ function notificationSettings() {
 }
 
 async function logout() {
+  sessionStorage.setItem('noSso', '1'); // 로그아웃 직후 Windows 자동 로그인으로 바로 다시 들어가지 않도록
   socket.stop();
   await api('/api/logout', { method: 'POST' }).catch(() => {});
   location.reload();

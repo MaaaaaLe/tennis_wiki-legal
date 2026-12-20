@@ -60,5 +60,15 @@
       "Employees"
     ],
     "deactivateMissing": false
+  },
+  "sso": {
+    "enabled": false,
+    "keytab": "certs/messenger.keytab",
+    "servicePrincipal": "HTTP/messenger.corp.local",
+    "allowedRealms": [
+      "CORP.LOCAL"
+    ],
+    "autoLogin": true,
+    "clockSkewSeconds": 300
   }
 }

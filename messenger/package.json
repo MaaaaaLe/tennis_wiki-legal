@@ -12,7 +12,8 @@
     "import-org": "node --disable-warning=ExperimentalWarning scripts/import-org.js",
     "reset-password": "node --disable-warning=ExperimentalWarning scripts/reset-password.js",
     "gen-cert": "sh scripts/gen-cert.sh",
-    "test": "node --disable-warning=ExperimentalWarning test/smoke.js && node --disable-warning=ExperimentalWarning test/ldap.js",
-    "test:ldap": "node --disable-warning=ExperimentalWarning test/ldap.js"
+    "test": "node --disable-warning=ExperimentalWarning test/smoke.js && node --disable-warning=ExperimentalWarning test/ldap.js && node --disable-warning=ExperimentalWarning test/sso.js",
+    "test:ldap": "node --disable-warning=ExperimentalWarning test/ldap.js",
+    "test:sso": "node --disable-warning=ExperimentalWarning test/sso.js"
   }
 }

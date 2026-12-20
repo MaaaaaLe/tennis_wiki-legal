@@ -15,6 +15,9 @@ const org = require('./org');
 const { acceptUpgrade } = require('./ws');
 const { ensureDefaults } = require('./init');
 const ldap = require('./ldap');
+const kerberos = require('./kerberos');
+// AD 그룹이 많은 사용자의 Kerberos 티켓(PAC)은 16KB를 넘을 수 있어 헤더 한도를 늘림
+const MAX_HEADER = 64 * 1024;
 
 const PUBLIC = path.join(config.root, 'public');
 const COOKIE = 'msid';
@@ -87,7 +90,7 @@ function contentDisposition(type, name) {
 }
 
 // ---------------- AD/LDAP 로그인 ----------------
-const LDAP_STATUS = { invalid: 401, ambiguous: 401, disabled: 403, expired: 403, mustReset: 403, locked: 403, group: 403 };
+const LDAP_STATUS = { notfound: 403, invalid: 401, ambiguous: 401, disabled: 403, expired: 403, mustReset: 403, locked: 403, group: 403 };
 
 // AD 인증 성공 시 메신저 사용자 생성/갱신
 function upsertLdapUser(profile, admin) {
@@ -140,6 +143,31 @@ async function loginUser(username, password) {
   }
   if (!r.ok) return { fail: r.reason };
   return { user: upsertLdapUser(r.profile, r.admin) };
+}
+
+// Kerberos로 확인된 Windows 사용자 → 메신저 계정
+async function ssoUser(username) {
+  if (org.isLocalOnly(username)) httpFail(403, '이 계정은 Windows 자동 로그인을 사용할 수 없습니다. 아이디/비밀번호로 로그인하세요.');
+  if (config.ldap.enabled) {
+    let r;
+    try {
+      r = await ldap.lookup(username);
+    } catch (e) {
+      console.error('[sso] AD 조회 오류:', e.message);
+      httpFail(503, e.unreachable ? '사내 인증 서버(AD)에 연결할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의하세요.' : '사내 인증 서버 설정 오류입니다. 관리자에게 문의하세요.');
+    }
+    if (!r.ok) httpFail(LDAP_STATUS[r.reason] || 403, ldap.REASON_TEXT[r.reason] || ldap.REASON_TEXT.notfound);
+    return upsertLdapUser(r.profile, r.admin);
+  }
+  const u = db.get('SELECT * FROM users WHERE lower(username) = lower(?)', username);
+  if (!u) httpFail(403, '메신저에 등록되지 않은 계정입니다. 관리자에게 문의하세요.');
+  if (!u.active) httpFail(403, '비활성화된 계정입니다. 관리자에게 문의하세요.');
+  // 초기(기본) 비밀번호를 한 번도 바꾸지 않은 계정은 Windows 로그인 전용으로 전환하고 초기 비밀번호는 폐기
+  if (u.must_change) {
+    db.run("UPDATE users SET pw_hash = NULL, must_change = 0, auth_source = 'sso' WHERE id = ?", u.id);
+    return M.getUser(u.id);
+  }
+  return u;
 }
 
 // ---------------- API ----------------
@@ -305,8 +333,40 @@ async function route(req, res) {
     return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, token, config.sessionDays * 86400) });
   }
 
+  // Windows 자동 로그인: 브라우저가 Kerberos 티켓을 Authorization: Negotiate 헤더로 보냄
+  if (p === '/api/sso' && method === 'POST') {
+    if (!config.sso.enabled) httpFail(404, 'Windows 자동 로그인이 설정되지 않았습니다.');
+    const m = /^Negotiate\s+([A-Za-z0-9+/=]+)\s*$/i.exec(req.headers.authorization || '');
+    if (!m) return json(res, 401, { error: 'Windows 자동 로그인을 사용할 수 없는 환경입니다.', code: 'challenge' }, { 'WWW-Authenticate': 'Negotiate' });
+    let r;
+    try {
+      r = kerberos.accept(Buffer.from(m[1], 'base64'));
+    } catch (e) {
+      // 다시 Negotiate를 요구하지 않음 → 브라우저가 NTLM/비밀번호 창으로 넘어가지 않고 끝남
+      kerberos.record(false, `${clientIp(req)} — ${e.message}`);
+      console.warn(`[sso] 인증 실패 (${clientIp(req)}): ${e.message}`);
+      httpFail(e.code === 'config' ? 503 : 401, e.code === 'config' ? 'Windows 자동 로그인 서버 설정 오류입니다. 관리자에게 문의하세요.'
+        : e.code === 'time' ? 'PC와 서버의 시간이 맞지 않아 Windows 자동 로그인에 실패했습니다. 아이디/비밀번호로 로그인하세요.'
+          : 'Windows 자동 로그인에 실패했습니다. 아이디/비밀번호로 로그인하세요.');
+    }
+    let u;
+    try {
+      u = await ssoUser(r.username);
+    } catch (e) {
+      kerberos.record(false, `${r.principal} — ${e.message}`);
+      throw e;
+    }
+    kerberos.record(true, `${r.principal} → @${u.username}`);
+    const token = auth.createSession(u.id);
+    const headers = { 'Set-Cookie': sessionCookie(req, token, config.sessionDays * 86400) };
+    if (r.response) headers['WWW-Authenticate'] = `Negotiate ${r.response.toString('base64')}`;
+    return json(res, 200, { ok: true }, headers);
+  }
+
   if (p === '/api/login-info' && method === 'GET') {
     return json(res, 200, {
+      sso: !!config.sso.enabled,
+      ssoAuto: !!config.sso.enabled && config.sso.autoLogin !== false,
       workspaceName: config.workspaceName,
       ldap: !!config.ldap.enabled,
       hint: config.ldap.enabled ? (config.ldap.loginHint || 'Windows 로그인 계정(AD)과 같은 아이디/비밀번호로 로그인하세요.') : '',
@@ -337,6 +397,7 @@ async function route(req, res) {
   if (p === '/api/me/password' && method === 'POST') {
     const { current, next } = await readJson(req);
     if (user.auth_source === 'ldap') httpFail(400, '사내 계정(AD) 비밀번호는 Windows에서 변경하세요.');
+    if (user.auth_source === 'sso') httpFail(400, 'Windows 자동 로그인 전용 계정입니다. 비밀번호가 필요하면 관리자에게 초기화를 요청하세요.');
     if (!auth.verifyPassword(String(current || ''), user.pw_hash)) httpFail(400, '현재 비밀번호가 올바르지 않습니다.');
     const err = auth.validatePassword(next);
     if (err) httpFail(400, err);
@@ -423,7 +484,7 @@ async function route(req, res) {
       return json(res, 200, {
         enabled: !!L.enabled, url: [].concat(L.url).join(', '), startTLS: !!L.startTLS, searchBase: L.searchBase,
         bindDN: L.bindDN, requiredGroup: L.requiredGroup, adminGroup: L.adminGroup, syncOrg: !!L.syncOrg,
-        localUsers: L.localUsers, sync: { ...org.ldapSyncState },
+        localUsers: L.localUsers, sync: { ...org.ldapSyncState }, sso: kerberos.status(),
         ldapUsers: db.get("SELECT COUNT(*) AS c FROM users WHERE auth_source = 'ldap'").c,
       });
     }
@@ -459,7 +520,7 @@ async function route(req, res) {
       if (body.resetPassword && target.auth_source === 'ldap') httpFail(400, 'AD 계정의 비밀번호는 AD에서 초기화해야 합니다.');
       if (body.resetPassword) {
         const pw = auth.randomPassword();
-        db.run('UPDATE users SET pw_hash = ?, must_change = 1 WHERE id = ?', auth.hashPassword(pw), target.id);
+        db.run("UPDATE users SET pw_hash = ?, must_change = 1, auth_source = 'local' WHERE id = ?", auth.hashPassword(pw), target.id);
         auth.destroyUserSessions(target.id);
         hub.disconnectUser(target.id);
         out.password = pw;
@@ -516,7 +577,7 @@ org.setChangeListener(() => hub.onOrgChanged());
 
 let server;
 if (config.https.enabled) {
-  server = https.createServer({ key: fs.readFileSync(config.https.key), cert: fs.readFileSync(config.https.cert) }, onRequest);
+  server = https.createServer({ key: fs.readFileSync(config.https.key), cert: fs.readFileSync(config.https.cert), maxHeaderSize: MAX_HEADER }, onRequest);
   if (config.https.redirectHttpPort) {
     http.createServer((req, res) => {
       const host = (req.headers.host || '').replace(/:\d+$/, '');
@@ -525,7 +586,7 @@ if (config.https.enabled) {
     }).listen(config.https.redirectHttpPort, config.host);
   }
 } else {
-  server = http.createServer(onRequest);
+  server = http.createServer({ maxHeaderSize: MAX_HEADER }, onRequest);
 }
 server.on('upgrade', onUpgrade);
 server.requestTimeout = 0; // 대용량 업로드 허용

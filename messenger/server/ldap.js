@@ -472,10 +472,26 @@ async function authenticate(username, password) {
         : [];
       profile = found.length === 1 ? profileFrom(found[0], name) : { dn, username: name, name, memberOf: [], active: true };
     }
-    if (!profile.active) return { ok: false, reason: 'disabled' };
-    if (cfg().requiredGroup && !(await isMember(c, cfg().requiredGroup, profile))) return { ok: false, reason: 'group' };
-    const admin = cfg().adminGroup ? await isMember(c, cfg().adminGroup, profile) : null;
-    return { ok: true, profile, admin };
+    return checkAccess(c, profile);
+  });
+}
+
+async function checkAccess(c, profile) {
+  if (!profile.active) return { ok: false, reason: 'disabled' };
+  if (cfg().requiredGroup && !(await isMember(c, cfg().requiredGroup, profile))) return { ok: false, reason: 'group' };
+  const admin = cfg().adminGroup ? await isMember(c, cfg().adminGroup, profile) : null;
+  return { ok: true, profile, admin };
+}
+
+// Windows 자동 로그인(Kerberos)으로 이미 인증된 사용자의 정보·권한 조회 (비밀번호 없이 서비스 계정으로)
+async function lookup(username) {
+  const name = normalizeUsername(username);
+  if (!cfg().bindDN) throw new Error('Windows 자동 로그인과 AD 연동을 함께 쓰려면 서비스 계정(ldap.bindDN)이 필요합니다.');
+  return withClient(async (c) => {
+    await serviceBind(c);
+    const found = await c.search({ base: cfg().searchBase, filter: userFilter(name), attributes: attrNames(), sizeLimit: 2 });
+    if (found.length !== 1) return { ok: false, reason: found.length ? 'ambiguous' : 'notfound' };
+    return checkAccess(c, profileFrom(found[0], name));
   });
 }
 
@@ -550,9 +566,10 @@ const REASON_TEXT = {
   mustReset: '비밀번호를 변경해야 합니다. Windows에서 비밀번호를 변경한 뒤 다시 로그인하세요.',
   locked: '로그인 실패가 많아 사내 계정이 잠겼습니다. 잠시 후 다시 시도하거나 관리자에게 문의하세요.',
   group: '메신저 사용 권한이 없는 계정입니다. 관리자에게 문의하세요.',
+  notfound: 'AD에서 사용자 정보를 찾을 수 없습니다. 관리자에게 문의하세요.',
 };
 
 module.exports = {
   LdapClient, LdapError, parseFilter, escapeFilter, escapeDN, normalizeUsername,
-  authenticate, fetchDirectory, diagnose, REASON_TEXT,
+  authenticate, lookup, fetchDirectory, diagnose, REASON_TEXT,
 };
