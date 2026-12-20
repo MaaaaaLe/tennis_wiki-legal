@@ -20,6 +20,7 @@ function publicUser(u) {
     email: u.email || '', phone: u.phone || '', ext: u.ext || '', empNo: u.emp_no || '',
     color: u.color || colorFor(u.username), statusText: u.status_text || '', statusEmoji: u.status_emoji || '',
     active: !!u.active, isAdmin: !!u.is_admin, lastSeen: u.last_seen || null, sort: u.sort || 0,
+    authSource: u.auth_source || 'local',
   };
 }
 

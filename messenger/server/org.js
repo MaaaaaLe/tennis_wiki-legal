@@ -81,7 +81,25 @@ function parseInput(text) {
 
 const truthy = (v) => v === true || v === 1 || /^(1|y|yes|true|o|예|관리자)$/i.test(String(v ?? '').trim());
 
+// "본부/팀/파트" 경로 → 부서 자동 생성 후 마지막 부서 ID 반환
+function ensureDeptPath(p, onCreate = () => {}) {
+  const parts = String(p || '').split(/[/>]/).map((s) => s.trim()).filter(Boolean);
+  let parent = null, acc = '';
+  for (const part of parts) {
+    acc = acc ? `${acc}/${part}` : part;
+    const id = `path:${acc}`;
+    if (!db.get('SELECT id FROM departments WHERE id = ?', id)) {
+      const sort = db.get('SELECT COUNT(*) AS c FROM departments WHERE parent_id IS ?', parent).c;
+      db.run('INSERT INTO departments (id, name, parent_id, sort) VALUES (?,?,?,?)', id, part, parent, sort);
+      onCreate();
+    }
+    parent = id;
+  }
+  return parent;
+}
+
 // ---------- 가져오기 ----------
+// opts.authSource: 'ldap'이면 비밀번호 없이 AD 인증 사용자로 등록
 function importOrg(text, opts = {}) {
   const data = typeof text === 'string' ? parseInput(text) : { departments: text.departments || [], users: text.users || [] };
   const deactivateMissing = opts.deactivateMissing ?? config.org.deactivateMissing;
@@ -102,27 +120,8 @@ function importOrg(text, opts = {}) {
       summary.departments++;
     }
 
-    // "본부/팀/파트" 경로 → 부서 자동 생성
-    const pathCache = new Map();
-    const ensurePath = (p) => {
-      const parts = String(p).split(/[/>]/).map((s) => s.trim()).filter(Boolean);
-      let parent = null, acc = '';
-      for (const part of parts) {
-        acc = acc ? `${acc}/${part}` : part;
-        const id = `path:${acc}`;
-        if (!pathCache.has(id)) {
-          const exists = db.get('SELECT id FROM departments WHERE id = ?', id);
-          if (!exists) {
-            const sort = db.get('SELECT COUNT(*) AS c FROM departments WHERE parent_id IS ?', parent).c;
-            db.run('INSERT INTO departments (id, name, parent_id, sort) VALUES (?,?,?,?)', id, part, parent, sort);
-            summary.departments++;
-          }
-          pathCache.set(id, true);
-        }
-        parent = id;
-      }
-      return parent;
-    };
+    const ensurePath = (p) => ensureDeptPath(p, () => summary.departments++);
+    const ldapSource = opts.authSource === 'ldap';
 
     const seen = new Set();
     for (const [i, u] of data.users.entries()) {
@@ -130,7 +129,7 @@ function importOrg(text, opts = {}) {
       const name = String(u.name || '').trim();
       if (!username || !name) { summary.skipped++; summary.errors.push(`사용자 ${i + 1}: username/name 누락`); continue; }
       if (!/^[A-Za-z0-9._-]{2,64}$/.test(username)) { summary.skipped++; summary.errors.push(`사용자 ${username}: 아이디는 영문/숫자/._- 만 가능`); continue; }
-      seen.add(username);
+      seen.add(username.toLowerCase());
       let deptId = u.deptId ?? u.dept_id ?? null;
       if (!deptId && (u.department || u.dept)) deptId = ensurePath(u.department || u.dept);
       const fields = {
@@ -139,11 +138,12 @@ function importOrg(text, opts = {}) {
         sort: Number(u.sort ?? i) || 0,
       };
       const active = u.active === undefined || u.active === '' ? 1 : (truthy(u.active) ? 1 : 0);
-      const existing = db.get('SELECT id, active FROM users WHERE username = ?', username);
+      const existing = db.get('SELECT id, active FROM users WHERE lower(username) = lower(?)', username);
       if (existing) {
         db.run(`UPDATE users SET name=?, dept_id=?, title=?, email=?, phone=?, ext=?, emp_no=?, sort=?, active=? WHERE id=?`,
           fields.name, fields.dept_id, fields.title, fields.email, fields.phone, fields.ext, fields.emp_no, fields.sort, active, existing.id);
         if (u.isAdmin !== undefined && u.isAdmin !== '') db.run('UPDATE users SET is_admin = ? WHERE id = ?', truthy(u.isAdmin) ? 1 : 0, existing.id);
+        if (ldapSource && !isLocalOnly(username)) db.run("UPDATE users SET auth_source = 'ldap', must_change = 0 WHERE id = ?", existing.id);
         if (!active && existing.active) {
           db.run('DELETE FROM sessions WHERE user_id = ?', existing.id);
           summary.deactivated++;
@@ -151,10 +151,11 @@ function importOrg(text, opts = {}) {
         summary.updated++;
       } else {
         const pw = u.password ? String(u.password) : config.org.defaultPassword;
-        const r = db.run(`INSERT INTO users (username, name, dept_id, title, email, phone, ext, emp_no, sort, active, pw_hash, must_change, is_admin, color, created_at)
-                          VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)`,
+        const r = db.run(`INSERT INTO users (username, name, dept_id, title, email, phone, ext, emp_no, sort, active, pw_hash, must_change, is_admin, color, created_at, auth_source)
+                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           username, fields.name, fields.dept_id, fields.title, fields.email, fields.phone, fields.ext, fields.emp_no,
-          fields.sort, active, hashFor(pw), truthy(u.isAdmin) ? 1 : 0, colorFor(username), now);
+          fields.sort, active, ldapSource ? null : hashFor(pw), ldapSource ? 0 : 1, truthy(u.isAdmin) ? 1 : 0, colorFor(username), now,
+          ldapSource ? 'ldap' : 'local');
         joinDefaultChannels(Number(r.lastInsertRowid));
         summary.created++;
       }
@@ -163,7 +164,7 @@ function importOrg(text, opts = {}) {
     if (deactivateMissing && seen.size) {
       const all = db.all("SELECT id, username FROM users WHERE active = 1 AND is_admin = 0");
       for (const u of all) {
-        if (!seen.has(u.username)) {
+        if (!seen.has(u.username.toLowerCase()) && !isLocalOnly(u.username)) {
           db.run('UPDATE users SET active = 0 WHERE id = ?', u.id);
           db.run('DELETE FROM sessions WHERE user_id = ?', u.id);
           summary.deactivated++;
@@ -176,8 +177,39 @@ function importOrg(text, opts = {}) {
   return summary;
 }
 
+function isLocalOnly(username) {
+  return (config.ldap.localUsers || []).some((x) => x.toLowerCase() === String(username).toLowerCase());
+}
+
+// ---------- AD/LDAP 조직도 동기화 ----------
+const ldapSyncState = { at: null, summary: null, error: null, running: false };
+async function syncFromLdap() {
+  const ldap = require('./ldap');
+  if (ldapSyncState.running) throw new Error('이미 동기화가 진행 중입니다.');
+  ldapSyncState.running = true;
+  try {
+    const users = await ldap.fetchDirectory();
+    if (!users.length) throw new Error('AD에서 가져온 사용자가 없습니다. syncBase/syncFilter 설정을 확인하세요.');
+    const summary = importOrg({ users }, { authSource: 'ldap', deactivateMissing: config.ldap.deactivateMissing });
+    Object.assign(ldapSyncState, { at: Date.now(), summary, error: null });
+    console.log(`[ldap] 조직도 동기화 완료: ${users.length}명 조회, 신규 ${summary.created}, 갱신 ${summary.updated}, 비활성 ${summary.deactivated}`);
+    return summary;
+  } catch (e) {
+    Object.assign(ldapSyncState, { at: Date.now(), error: e.message });
+    console.error('[ldap] 조직도 동기화 실패:', e.message);
+    throw e;
+  } finally {
+    ldapSyncState.running = false;
+  }
+}
+
 // ---------- 주기 동기화 ----------
 function startSync() {
+  if (config.ldap.enabled && config.ldap.syncOrg) {
+    syncFromLdap().catch(() => {});
+    setInterval(() => syncFromLdap().catch(() => {}), Math.max(5, config.ldap.syncIntervalMinutes) * 60e3).unref();
+    console.log(`[ldap] AD 조직도 동기화 사용 (${config.ldap.syncIntervalMinutes}분 주기)`);
+  }
   const { syncFile, syncUrl, syncIntervalMinutes } = config.org;
   const run = async (src) => {
     try {
@@ -202,4 +234,4 @@ function startSync() {
   }
 }
 
-module.exports = { importOrg, parseInput, parseCSV, startSync, setChangeListener };
+module.exports = { importOrg, parseInput, parseCSV, startSync, setChangeListener, ensureDeptPath, syncFromLdap, ldapSyncState, isLocalOnly };

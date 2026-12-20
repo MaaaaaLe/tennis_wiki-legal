@@ -14,6 +14,7 @@ const hub = require('./hub');
 const org = require('./org');
 const { acceptUpgrade } = require('./ws');
 const { ensureDefaults } = require('./init');
+const ldap = require('./ldap');
 
 const PUBLIC = path.join(config.root, 'public');
 const COOKIE = 'msid';
@@ -83,6 +84,62 @@ function currentUser(req) {
 function contentDisposition(type, name) {
   const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
   return `${type}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+// ---------------- AD/LDAP 로그인 ----------------
+const LDAP_STATUS = { invalid: 401, ambiguous: 401, disabled: 403, expired: 403, mustReset: 403, locked: 403, group: 403 };
+
+// AD 인증 성공 시 메신저 사용자 생성/갱신
+function upsertLdapUser(profile, admin) {
+  let row = db.get('SELECT * FROM users WHERE lower(username) = lower(?)', profile.username);
+  const L = config.ldap;
+  const isNew = !row;
+  if (isNew) {
+    if (!L.autoCreate) httpFail(403, '메신저에 등록되지 않은 계정입니다. 관리자에게 문의하세요.');
+    if (!/^[A-Za-z0-9._-]{2,64}$/.test(profile.username)) httpFail(403, '메신저에서 사용할 수 없는 형식의 아이디입니다. 관리자에게 문의하세요.');
+    const deptId = profile.department ? org.ensureDeptPath(profile.department) : null;
+    const r = db.run(`INSERT INTO users (username, name, dept_id, title, email, phone, ext, emp_no, pw_hash, must_change, is_admin, color, created_at, auth_source)
+                      VALUES (?,?,?,?,?,?,?,?,NULL,0,?,?,?,'ldap')`,
+      profile.username, profile.name, deptId, profile.title || '', profile.email || '', profile.phone || '', profile.ext || '', profile.empNo || '',
+      admin ? 1 : 0, M.colorFor(profile.username), Date.now());
+    M.joinDefaultChannels(Number(r.lastInsertRowid));
+    row = M.getUser(Number(r.lastInsertRowid));
+    hub.onOrgChanged();
+    return row;
+  }
+  if (!row.active) httpFail(403, '비활성화된 계정입니다. 관리자에게 문의하세요.');
+  db.run("UPDATE users SET auth_source = 'ldap', must_change = 0 WHERE id = ?", row.id);
+  if (L.syncProfile) {
+    const keep = (v, old) => (v ? v : old);
+    db.run('UPDATE users SET name = ?, title = ?, email = ?, phone = ?, ext = ?, emp_no = ? WHERE id = ?',
+      keep(profile.name, row.name), keep(profile.title, row.title), keep(profile.email, row.email),
+      keep(profile.phone, row.phone), keep(profile.ext, row.ext), keep(profile.empNo, row.emp_no), row.id);
+    if (!row.dept_id && profile.department) db.run('UPDATE users SET dept_id = ? WHERE id = ?', org.ensureDeptPath(profile.department), row.id);
+  }
+  if (admin !== null && L.adminGroup) db.run('UPDATE users SET is_admin = ? WHERE id = ?', admin ? 1 : 0, row.id);
+  const updated = M.getUser(row.id);
+  if (JSON.stringify(M.publicUser(updated)) !== JSON.stringify(M.publicUser(row))) hub.onUserChanged(row.id);
+  return updated;
+}
+
+async function loginUser(username, password) {
+  const name = String(username || '').trim();
+  const localOnly = !config.ldap.enabled || org.isLocalOnly(name) || org.isLocalOnly(ldap.normalizeUsername(name));
+  if (localOnly) {
+    const u = db.get('SELECT * FROM users WHERE lower(username) = lower(?)', name);
+    if (!u || !auth.verifyPassword(String(password || ''), u.pw_hash)) return { fail: 'invalid' };
+    if (!u.active) httpFail(403, '비활성화된 계정입니다. 관리자에게 문의하세요.');
+    return { user: u };
+  }
+  let r;
+  try {
+    r = await ldap.authenticate(name, String(password ?? ''));
+  } catch (e) {
+    console.error('[ldap] 로그인 처리 오류:', e.message);
+    httpFail(503, e.unreachable ? '사내 인증 서버(AD)에 연결할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의하세요.' : '사내 인증 서버 설정 오류입니다. 관리자에게 문의하세요.');
+  }
+  if (!r.ok) return { fail: r.reason };
+  return { user: upsertLdapUser(r.profile, r.admin) };
 }
 
 // ---------------- API ----------------
@@ -236,17 +293,24 @@ async function route(req, res) {
 
   if (p === '/api/login' && method === 'POST') {
     const { username, password } = await readJson(req);
-    const key = `${clientIp(req)}|${String(username || '').toLowerCase()}`;
+    const key = `${clientIp(req)}|${ldap.normalizeUsername(username).toLowerCase()}`;
     if (auth.loginBlocked(key)) httpFail(429, '로그인 시도가 너무 많습니다. 5분 후 다시 시도하세요.');
-    const u = db.get('SELECT * FROM users WHERE lower(username) = lower(?)', String(username || '').trim());
-    if (!u || !auth.verifyPassword(String(password || ''), u.pw_hash)) {
-      auth.loginFailed(key);
-      httpFail(401, '아이디 또는 비밀번호가 올바르지 않습니다.');
+    const { user: u, fail } = await loginUser(username, password);
+    if (fail) {
+      if (fail === 'invalid' || fail === 'ambiguous') auth.loginFailed(key);
+      httpFail(LDAP_STATUS[fail] || 401, ldap.REASON_TEXT[fail] || ldap.REASON_TEXT.invalid);
     }
-    if (!u.active) httpFail(403, '비활성화된 계정입니다. 관리자에게 문의하세요.');
     auth.loginOk(key);
     const token = auth.createSession(u.id);
     return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, token, config.sessionDays * 86400) });
+  }
+
+  if (p === '/api/login-info' && method === 'GET') {
+    return json(res, 200, {
+      workspaceName: config.workspaceName,
+      ldap: !!config.ldap.enabled,
+      hint: config.ldap.enabled ? (config.ldap.loginHint || 'Windows 로그인 계정(AD)과 같은 아이디/비밀번호로 로그인하세요.') : '',
+    });
   }
 
   if (p === '/api/logout' && method === 'POST') {
@@ -272,6 +336,7 @@ async function route(req, res) {
 
   if (p === '/api/me/password' && method === 'POST') {
     const { current, next } = await readJson(req);
+    if (user.auth_source === 'ldap') httpFail(400, '사내 계정(AD) 비밀번호는 Windows에서 변경하세요.');
     if (!auth.verifyPassword(String(current || ''), user.pw_hash)) httpFail(400, '현재 비밀번호가 올바르지 않습니다.');
     const err = auth.validatePassword(next);
     if (err) httpFail(400, err);
@@ -353,6 +418,29 @@ async function route(req, res) {
       }
     }
 
+    if (p === '/api/admin/ldap' && method === 'GET') {
+      const L = config.ldap;
+      return json(res, 200, {
+        enabled: !!L.enabled, url: [].concat(L.url).join(', '), startTLS: !!L.startTLS, searchBase: L.searchBase,
+        bindDN: L.bindDN, requiredGroup: L.requiredGroup, adminGroup: L.adminGroup, syncOrg: !!L.syncOrg,
+        localUsers: L.localUsers, sync: { ...org.ldapSyncState },
+        ldapUsers: db.get("SELECT COUNT(*) AS c FROM users WHERE auth_source = 'ldap'").c,
+      });
+    }
+
+    if (p === '/api/admin/ldap/test' && method === 'POST') {
+      const body = await readJson(req);
+      return json(res, 200, { steps: await ldap.diagnose(String(body.username || '').trim(), body.password ? String(body.password) : '') });
+    }
+
+    if (p === '/api/admin/ldap/sync' && method === 'POST') {
+      try {
+        return json(res, 200, { summary: await org.syncFromLdap() });
+      } catch (e) {
+        httpFail(400, `동기화 실패: ${e.message}`);
+      }
+    }
+
     if (p === '/api/admin/stats' && method === 'GET') {
       return json(res, 200, {
         ...hub.stats(),
@@ -368,6 +456,7 @@ async function route(req, res) {
       if (!target) httpFail(404, '사용자를 찾을 수 없습니다.');
       const body = await readJson(req);
       const out = { ok: true };
+      if (body.resetPassword && target.auth_source === 'ldap') httpFail(400, 'AD 계정의 비밀번호는 AD에서 초기화해야 합니다.');
       if (body.resetPassword) {
         const pw = auth.randomPassword();
         db.run('UPDATE users SET pw_hash = ?, must_change = 1 WHERE id = ?', auth.hashPassword(pw), target.id);

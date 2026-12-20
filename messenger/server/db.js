@@ -112,6 +112,10 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS idx_files_msg ON files(message_id);
 `);
 
+// 마이그레이션: 이전 버전 DB에 없는 열 추가
+const userCols = new Set(conn.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+if (!userCols.has('auth_source')) conn.exec("ALTER TABLE users ADD COLUMN auth_source TEXT DEFAULT 'local'");
+
 const cache = new Map();
 function st(sql) {
   let s = cache.get(sql);

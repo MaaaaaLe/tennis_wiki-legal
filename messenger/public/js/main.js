@@ -45,11 +45,21 @@ function renderLogin(message) {
   },
   h('div', { class: 'login-logo' }, '💬'),
   h('h1', null, document.title || '사내 메신저'),
-  h('p', { class: 'muted' }, '사내 계정으로 로그인하세요.'),
+  h('p', { class: 'muted login-hint' }, '사내 계정으로 로그인하세요.'),
   id, pw, err, btn,
-  h('p', { class: 'muted small' }, '비밀번호를 잊으셨다면 시스템 관리자에게 초기화를 요청하세요.'));
+  h('p', { class: 'muted small login-foot' }, '비밀번호를 잊으셨다면 시스템 관리자에게 초기화를 요청하세요.'));
   document.body.replaceChildren(form);
   id.focus();
+  api('/api/login-info').then((info) => {
+    form.querySelector('h1').textContent = info.workspaceName;
+    document.title = info.workspaceName;
+    if (info.ldap) {
+      form.querySelector('.login-hint').textContent = info.hint;
+      id.placeholder = 'Windows 아이디 (예: hong.gd)';
+      pw.placeholder = 'Windows 비밀번호';
+      form.querySelector('.login-foot').textContent = '비밀번호 변경/분실은 Windows 계정(AD) 기준으로 처리됩니다.';
+    }
+  }).catch(() => {});
 }
 
 function changePassword(forced = false) {
@@ -1382,7 +1392,7 @@ function openUserMenu(anchor) {
     '-',
     { icon: '👤', label: '내 프로필', onClick: () => openProfile(S.me.id) },
     { icon: '🔔', label: '알림 설정', onClick: notificationSettings },
-    { icon: '🔑', label: '비밀번호 변경', onClick: () => changePassword(false) },
+    S.me.authSource !== 'ldap' ? { icon: '🔑', label: '비밀번호 변경', onClick: () => changePassword(false) } : null,
     S.me.isAdmin ? { icon: '⚙️', label: '관리자', onClick: () => openAdmin(S) } : null,
     '-',
     { icon: '⎋', label: '로그아웃', onClick: logout },

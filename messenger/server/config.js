@@ -35,6 +35,38 @@ const defaults = {
     deactivateMissing: false,
   },
   trustProxy: false,
+  // AD/LDAP 로그인 및 조직도 연동 (README 참고)
+  ldap: {
+    enabled: false,
+    url: 'ldaps://dc01.corp.local:636',   // 여러 대면 배열: ["ldaps://dc01...", "ldaps://dc02..."]
+    startTLS: false,
+    tls: { caFile: null, rejectUnauthorized: true },
+    bindDN: '',                            // 서비스 계정 DN 또는 svc@corp.local
+    bindPassword: '',                      // 환경 변수 LDAP_BIND_PASSWORD 권장
+    searchBase: '',                        // 예: DC=corp,DC=local
+    searchFilter: '(&(objectCategory=person)(objectClass=user)(sAMAccountName={{username}}))',
+    userDNTemplate: '',                    // 서비스 계정 없이 직접 바인드할 때: "{{username}}@corp.local"
+    attributes: {
+      username: 'sAMAccountName', name: 'displayName', email: 'mail', title: 'title',
+      department: 'department', phone: 'mobile', ext: 'telephoneNumber', empNo: 'employeeID',
+    },
+    requiredGroup: '',                     // 이 그룹 구성원만 로그인 허용 (그룹 DN)
+    adminGroup: '',                        // 이 그룹 구성원은 메신저 관리자
+    nestedGroups: true,                    // AD 중첩 그룹 확인 (OpenLDAP은 false)
+    groupMemberAttribute: 'member',
+    autoCreate: true,                      // 처음 로그인한 AD 사용자를 자동 등록
+    syncProfile: true,                     // 로그인 시 이름/직급/연락처를 AD 값으로 갱신
+    localUsers: ['admin'],                 // AD 대신 메신저 자체 비밀번호로 로그인하는 계정
+    loginHint: '',                         // 로그인 화면 안내 문구
+    timeoutMs: 8000,
+    syncOrg: false,                        // AD에서 조직도 주기 동기화
+    syncIntervalMinutes: 60,
+    syncBase: '',
+    syncFilter: '(&(objectCategory=person)(objectClass=user))',
+    deptSource: 'attribute',               // attribute: department 속성 / ou: OU 경로
+    ignoreOUs: [],
+    deactivateMissing: false,
+  },
 };
 
 function merge(a, b) {
@@ -63,6 +95,7 @@ config.dataDir = abs(config.dataDir);
 config.https.key = abs(config.https.key);
 config.https.cert = abs(config.https.cert);
 config.org.syncFile = abs(config.org.syncFile);
+if (config.ldap.tls?.caFile) config.ldap.tls.caFile = [].concat(config.ldap.tls.caFile).map(abs);
 config.uploadDir = path.join(config.dataDir, 'uploads');
 
 module.exports = config;

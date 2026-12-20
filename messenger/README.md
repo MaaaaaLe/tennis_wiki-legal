@@ -11,7 +11,8 @@
 | 구분 | 기능 |
 |---|---|
 | 메시지 | 채널(공개/비공개), 1:1 DM, 그룹 DM, 나에게 메모, 스레드 답글, 이모지 반응, 메시지 수정/삭제, 인용 답장, `@멘션`·`@channel`, 서식(굵게·기울임·취소선·코드·코드 블록·인용), 입력 중 표시, 읽지 않은 메시지·멘션 배지, 즐겨찾기·알림 끄기, 전체 검색(메시지·파일) |
-| 조직도 | 인사 데이터(CSV/JSON) 연동, 부서 트리, 부서별 접속 인원, 임직원 검색(이름·부서·직급·내선), 프로필(연락처·사번·내선) |
+| 로그인 | **AD/LDAP 연동**(Windows 계정으로 로그인, 그룹으로 사용 권한·관리자 지정, 첫 로그인 시 자동 등록), 메신저 자체 계정(관리자용) 병행 |
+| 조직도 | 인사 데이터(CSV/JSON) 또는 **AD에서 자동 동기화**, 부서 트리, 부서별 접속 인원, 임직원 검색(이름·부서·직급·내선), 프로필(연락처·사번·내선) |
 | 상태 | 접속/자리 비움/방해 금지/오프라인 실시간 표시, 10분 무활동 시 자동 자리 비움, 상태 메시지(회의 중·외근 중 등), 마지막 접속 시각 |
 | 파일 | 드래그 앤 드롭·붙여넣기·파일 선택 업로드(기본 최대 500MB), 진행률 표시, 이미지 미리보기/확대, 동영상·음성 재생, 채널별 파일 목록 |
 | 화면 캡처 | 화면/창 캡처 → 영역 자르기·펜·사각형·텍스트·**모자이크(민감정보 가리기)** 편집 → 바로 첨부/클립보드 복사/저장. `Win+Shift+S` 캡처 후 `Ctrl+V` 붙여넣기도 지원 |
@@ -107,6 +108,49 @@ kim.cs,김철수,경영지원본부/인사팀,팀장,kim.cs@corp.local,010-1234-
 2. 명령줄: `npm run import-org -- 인사데이터.csv [--deactivate-missing]`
 3. 자동 동기화: `config.json`의 `org.syncFile`(파일 변경 감지) 또는 `org.syncUrl`(사내 HR API가 CSV/JSON을 반환하면 주기적으로 가져옴)
 
+## AD/LDAP 로그인 연동
+
+`config.json`에 `ldap` 항목을 추가하고 서버를 재시작하면 임직원이 **Windows 로그인 계정(AD)** 으로 메신저에 로그인합니다. 외부 라이브러리 없이 동작하며 Active Directory와 OpenLDAP 모두 지원합니다.
+
+```json
+"ldap": {
+  "enabled": true,
+  "url": ["ldaps://dc01.corp.local:636", "ldaps://dc02.corp.local:636"],
+  "tls": { "caFile": "certs/corp-root-ca.pem" },
+  "bindDN": "CN=svc-messenger,OU=Service,DC=corp,DC=local",
+  "searchBase": "DC=corp,DC=local",
+  "requiredGroup": "CN=Messenger-Users,OU=Groups,DC=corp,DC=local",
+  "adminGroup": "CN=Messenger-Admins,OU=Groups,DC=corp,DC=local",
+  "localUsers": ["admin"],
+  "loginHint": "Windows 로그인 계정으로 로그인하세요."
+}
+```
+
+| 항목 | 설명 |
+|---|---|
+| `url` | 도메인 컨트롤러 주소. 배열로 여러 대를 적으면 앞 서버가 응답하지 않을 때 다음 서버로 넘어갑니다. `ldaps://`(636) 권장, `ldap://` + `"startTLS": true` 도 가능 |
+| `tls.caFile` | 사내 루트 CA 인증서(PEM). DC 인증서를 이 CA로 검증합니다. **`rejectUnauthorized: false`(검증 끄기)는 테스트용으로만** 사용하세요 |
+| `bindDN` / `bindPassword` | 사용자 검색용 서비스 계정(읽기 권한만 필요). 비밀번호는 파일 대신 **환경 변수 `LDAP_BIND_PASSWORD`** 로 주는 것을 권장 |
+| `searchBase` / `searchFilter` | 사용자 검색 위치와 조건. 기본 필터는 AD용 `sAMAccountName={{username}}` (입력값은 자동 이스케이프) |
+| `userDNTemplate` | 서비스 계정 없이 운영할 때 사용자 계정으로 바로 바인드 (예: `"{{username}}@corp.local"`) |
+| `attributes` | 메신저 정보 ↔ AD 속성 매핑 (기본: `sAMAccountName, displayName, mail, title, department, mobile, telephoneNumber, employeeID`) |
+| `requiredGroup` | 이 그룹 구성원만 로그인 허용. 비우면 검색되는 모든 사용자 허용 |
+| `adminGroup` | 이 그룹 구성원은 로그인할 때마다 메신저 관리자로 지정(빠지면 해제) |
+| `nestedGroups` | AD 중첩 그룹(그룹 안의 그룹)까지 확인. OpenLDAP은 `false` |
+| `autoCreate` / `syncProfile` | 처음 로그인한 사용자 자동 등록 / 로그인 시 이름·직급·연락처를 AD 값으로 갱신 |
+| `localUsers` | AD 대신 **메신저 자체 비밀번호**로 로그인하는 계정. AD 장애 시에도 관리자가 접속할 수 있도록 `admin`은 남겨 두세요 |
+
+동작 방식
+- 아이디는 `hong.gd`, `CORP\hong.gd`, `hong.gd@corp.local` 모두 같은 계정으로 인식합니다(대소문자 무시).
+- AD 계정은 메신저에 비밀번호를 저장하지 않으며, 비밀번호 변경/초기화 메뉴도 표시하지 않습니다(Windows에서 변경).
+- 잠긴 계정·비활성 계정·만료된 비밀번호·권한 그룹 미포함은 각각 구분된 안내 문구로 표시됩니다.
+- `localUsers`에 없는 계정은 AD로만 인증하므로, 기존에 CSV로 가져와 기본 비밀번호를 쓰던 계정도 AD 비밀번호로만 로그인할 수 있습니다.
+- AD 서버에 연결할 수 없으면 "사내 인증 서버(AD)에 연결할 수 없습니다"(503)가 표시되고, `localUsers` 계정은 계속 로그인됩니다.
+
+**AD에서 조직도 자동 동기화**: `"syncOrg": true` 로 설정하면 `syncIntervalMinutes`(기본 60분)마다 AD 사용자 목록으로 조직도를 갱신합니다(`requiredGroup`이 있으면 그 구성원만). 부서는 `department` 속성(`"deptSource": "attribute"`) 또는 OU 경로(`"deptSource": "ou"`, 예: `OU=플랫폼팀,OU=개발본부` → `개발본부/플랫폼팀`, 불필요한 OU는 `ignoreOUs`로 제외)에서 가져옵니다. `deactivateMissing: true`면 AD에서 사라지거나 비활성화된 계정을 메신저에서도 비활성화합니다.
+
+**연결 진단**: 관리자 화면 → *AD/LDAP 연동* 탭에서 서버 연결, 서비스 계정 바인드, 사용자 검색 결과와 가져온 정보, 그룹 포함 여부, 실제 비밀번호 인증까지 단계별로 확인하고, 조직도를 즉시 동기화할 수 있습니다.
+
 ## 운영
 
 - **백업**: 서버를 잠시 멈추거나 그대로 `data/` 폴더 전체를 복사하면 됩니다.
@@ -115,10 +159,11 @@ kim.cs,김철수,경영지원본부/인사팀,팀장,kim.cs@corp.local,010-1234-
   - Linux(systemd): `ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/messenger/server/index.js`, `WorkingDirectory=/opt/messenger`, `Restart=always`
   - Windows: NSSM 등으로 `node.exe` 를 같은 인자로 서비스 등록
 - **포트 443 사용**: Linux에서는 `setcap 'cap_net_bind_service=+ep' $(which node)` 또는 리버스 프록시 사용
-- **테스트**: `npm test` (서버를 임시 폴더로 띄워 로그인·메시지·파일·채널·통화 시그널링 등 30개 시나리오 검증)
+- **테스트**: `npm test` (서버를 임시 폴더로 띄워 로그인·메시지·파일·채널·통화 시그널링 등 30개 시나리오 검증 + slapd가 설치된 경우 임시 OpenLDAP으로 AD/LDAP 연동 18개 시나리오 검증, `npm run test:ldap`으로 따로 실행 가능)
 
 ## 보안
 
+- AD 연동 시 비밀번호는 DC에 바로 확인하며 메신저에 저장하지 않습니다. LDAP 검색값은 이스케이프 처리(인젝션 방지)하고, 빈 비밀번호(익명 바인드 우회)는 거부합니다.
 - 비밀번호는 scrypt 해시로 저장하며, 세션 토큰도 해시로만 저장합니다.
 - 로그인 10회 실패 시 5분간 잠금, 비밀번호 정책(8자 이상·2종류 이상 조합), 초기 비밀번호 강제 변경
 - CSRF 방지(커스텀 헤더 + SameSite=Strict 쿠키), 웹소켓 Origin 검사, CSP 헤더
@@ -136,6 +181,7 @@ messenger/
 │  ├─ ws.js      WebSocket 프로토콜 구현(외부 라이브러리 없음)
 │  ├─ db.js      SQLite 스키마
 │  ├─ org.js     조직도 가져오기/동기화
+│  ├─ ldap.js    LDAP 클라이언트(LDAPv3/BER 직접 구현)와 AD 인증·조직도 조회
 │  ├─ auth.js    비밀번호/세션
 │  ├─ model.js   데이터 직렬화·권한 확인
 │  └─ init.js    기본 채널/관리자 생성
@@ -147,6 +193,6 @@ messenger/
 
 ## 알려진 제한 / 확장 아이디어
 
-- 로그인은 메신저 자체 계정을 사용합니다. AD/LDAP 연동이 필요하면 `server/index.js`의 `/api/login` 처리부에 사내 인증 연동을 추가하세요.
+- 로그인은 AD 아이디/비밀번호 입력 방식입니다. Windows 로그인 상태로 자동 로그인(Kerberos SSO)은 포함되어 있지 않습니다.
 - 대규모 그룹 통화(10명 이상)가 필요하면 SFU(미디어 서버) 도입이 필요합니다.
 - 메시지 보관 기간 정책, 감사 로그 내보내기, 모바일 앱은 포함되어 있지 않습니다.
