@@ -1,0 +1,74 @@
+{
+  "host": "0.0.0.0",
+  "port": 8443,
+  "https": {
+    "enabled": true,
+    "key": "certs/server.key",
+    "cert": "certs/server.crt",
+    "redirectHttpPort": 8080
+  },
+  "workspaceName": "우리회사 메신저",
+  "maxUploadMB": 500,
+  "sessionDays": 30,
+  "iceServers": [],
+  "defaultChannels": [
+    {
+      "name": "일반",
+      "topic": "전사 공지 및 일반 대화"
+    },
+    {
+      "name": "잡담",
+      "topic": "자유로운 이야기"
+    }
+  ],
+  "org": {
+    "defaultPassword": "Welcome1!",
+    "syncFile": null,
+    "syncUrl": null,
+    "syncIntervalMinutes": 60,
+    "deactivateMissing": false
+  },
+  "ldap": {
+    "enabled": false,
+    "url": [
+      "ldaps://dc01.corp.local:636",
+      "ldaps://dc02.corp.local:636"
+    ],
+    "startTLS": false,
+    "tls": {
+      "caFile": "certs/corp-root-ca.pem",
+      "rejectUnauthorized": true
+    },
+    "bindDN": "CN=svc-messenger,OU=Service,DC=corp,DC=local",
+    "bindPassword": "",
+    "searchBase": "DC=corp,DC=local",
+    "searchFilter": "(&(objectCategory=person)(objectClass=user)(sAMAccountName={{username}}))",
+    "requiredGroup": "CN=Messenger-Users,OU=Groups,DC=corp,DC=local",
+    "adminGroup": "CN=Messenger-Admins,OU=Groups,DC=corp,DC=local",
+    "nestedGroups": true,
+    "autoCreate": true,
+    "syncProfile": true,
+    "localUsers": [
+      "admin"
+    ],
+    "loginHint": "Windows 로그인 계정으로 로그인하세요.",
+    "syncOrg": false,
+    "syncIntervalMinutes": 60,
+    "syncBase": "OU=Employees,DC=corp,DC=local",
+    "deptSource": "attribute",
+    "ignoreOUs": [
+      "Employees"
+    ],
+    "deactivateMissing": false
+  },
+  "sso": {
+    "enabled": false,
+    "keytab": "certs/messenger.keytab",
+    "servicePrincipal": "HTTP/messenger.corp.local",
+    "allowedRealms": [
+      "CORP.LOCAL"
+    ],
+    "autoLogin": true,
+    "clockSkewSeconds": 300
+  }
+}

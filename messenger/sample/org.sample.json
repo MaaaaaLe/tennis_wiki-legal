@@ -1,0 +1,42 @@
+{
+  "departments": [
+    { "id": "D100", "name": "대표이사실", "parentId": null, "sort": 0 },
+    { "id": "D200", "name": "경영지원본부", "parentId": null, "sort": 1 },
+    { "id": "D210", "name": "인사팀", "parentId": "D200", "sort": 0 },
+    { "id": "D220", "name": "재무팀", "parentId": "D200", "sort": 1 },
+    { "id": "D230", "name": "총무팀", "parentId": "D200", "sort": 2 },
+    { "id": "D300", "name": "기술연구소", "parentId": null, "sort": 2 },
+    { "id": "D310", "name": "플랫폼개발팀", "parentId": "D300", "sort": 0 },
+    { "id": "D311", "name": "백엔드파트", "parentId": "D310", "sort": 0 },
+    { "id": "D312", "name": "프론트엔드파트", "parentId": "D310", "sort": 1 },
+    { "id": "D320", "name": "인프라보안팀", "parentId": "D300", "sort": 1 },
+    { "id": "D400", "name": "영업본부", "parentId": null, "sort": 3 },
+    { "id": "D410", "name": "국내영업팀", "parentId": "D400", "sort": 0 },
+    { "id": "D420", "name": "해외영업팀", "parentId": "D400", "sort": 1 }
+  ],
+  "users": [
+    { "username": "ceo.park", "name": "박정훈", "deptId": "D100", "title": "대표이사", "ext": "1000", "email": "ceo.park@corp.local", "empNo": "20050001", "sort": 0 },
+    { "username": "seo.jy", "name": "서지영", "deptId": "D100", "title": "비서실장", "ext": "1001", "email": "seo.jy@corp.local", "empNo": "20120007", "sort": 1 },
+    { "username": "kim.cs", "name": "김철수", "deptId": "D210", "title": "팀장", "ext": "1201", "phone": "010-1111-2222", "email": "kim.cs@corp.local", "empNo": "20100011", "sort": 0 },
+    { "username": "lee.yh", "name": "이영희", "deptId": "D210", "title": "과장", "ext": "1202", "email": "lee.yh@corp.local", "empNo": "20150023", "sort": 1 },
+    { "username": "choi.mj", "name": "최민지", "deptId": "D210", "title": "대리", "ext": "1203", "email": "choi.mj@corp.local", "empNo": "20190041", "sort": 2 },
+    { "username": "jung.hw", "name": "정현우", "deptId": "D220", "title": "팀장", "ext": "1301", "email": "jung.hw@corp.local", "empNo": "20090015", "sort": 0 },
+    { "username": "kang.sy", "name": "강수연", "deptId": "D220", "title": "차장", "ext": "1302", "email": "kang.sy@corp.local", "empNo": "20130031", "sort": 1 },
+    { "username": "yoon.dh", "name": "윤동현", "deptId": "D230", "title": "팀장", "ext": "1401", "email": "yoon.dh@corp.local", "empNo": "20110019", "sort": 0 },
+    { "username": "han.jw", "name": "한지원", "deptId": "D230", "title": "사원", "ext": "1402", "email": "han.jw@corp.local", "empNo": "20230102", "sort": 1 },
+    { "username": "oh.sj", "name": "오성진", "deptId": "D300", "title": "연구소장", "ext": "2000", "email": "oh.sj@corp.local", "empNo": "20080009", "sort": 0 },
+    { "username": "lim.th", "name": "임태호", "deptId": "D310", "title": "팀장", "ext": "2101", "email": "lim.th@corp.local", "empNo": "20120044", "sort": 0 },
+    { "username": "song.ej", "name": "송은지", "deptId": "D311", "title": "책임연구원", "ext": "2111", "email": "song.ej@corp.local", "empNo": "20140052", "sort": 0 },
+    { "username": "bae.jh", "name": "배준호", "deptId": "D311", "title": "선임연구원", "ext": "2112", "email": "bae.jh@corp.local", "empNo": "20180077", "sort": 1 },
+    { "username": "shin.ha", "name": "신하은", "deptId": "D311", "title": "연구원", "ext": "2113", "email": "shin.ha@corp.local", "empNo": "20220091", "sort": 2 },
+    { "username": "kwon.ms", "name": "권민석", "deptId": "D312", "title": "책임연구원", "ext": "2121", "email": "kwon.ms@corp.local", "empNo": "20150061", "sort": 0 },
+    { "username": "hwang.sb", "name": "황수빈", "deptId": "D312", "title": "연구원", "ext": "2122", "email": "hwang.sb@corp.local", "empNo": "20210088", "sort": 1 },
+    { "username": "ahn.yj", "name": "안유진", "deptId": "D320", "title": "팀장", "ext": "2201", "email": "ahn.yj@corp.local", "empNo": "20110027", "sort": 0 },
+    { "username": "jo.hs", "name": "조현석", "deptId": "D320", "title": "선임연구원", "ext": "2202", "email": "jo.hs@corp.local", "empNo": "20170069", "sort": 1 },
+    { "username": "moon.jh", "name": "문재희", "deptId": "D400", "title": "본부장", "ext": "3000", "email": "moon.jh@corp.local", "empNo": "20070004", "sort": 0 },
+    { "username": "yang.ks", "name": "양경수", "deptId": "D410", "title": "팀장", "ext": "3101", "email": "yang.ks@corp.local", "empNo": "20100036", "sort": 0 },
+    { "username": "go.na", "name": "고나연", "deptId": "D410", "title": "대리", "ext": "3102", "email": "go.na@corp.local", "empNo": "20200095", "sort": 1 },
+    { "username": "nam.gh", "name": "남궁현", "deptId": "D420", "title": "팀장", "ext": "3201", "email": "nam.gh@corp.local", "empNo": "20120058", "sort": 0 },
+    { "username": "ryu.se", "name": "류세은", "deptId": "D420", "title": "과장", "ext": "3202", "email": "ryu.se@corp.local", "empNo": "20160073", "sort": 1 }
+  ]
+}
